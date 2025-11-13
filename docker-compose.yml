@@ -1,0 +1,81 @@
+version: '3.8'
+
+services:
+  # C++ Core Inference Engine (CPU version for Docker Compose demo)
+  cpp_core_cpu:
+    build:
+      context: .
+      dockerfile: backend/cpp_core/Dockerfile.cpu
+    container_name: synth_echo_cpp_core_cpu
+    # Mount models as read-only volume
+    volumes:
+      - ./backend/cpp_core/models:/app/models:ro
+    environment:
+      # STORY-1007: Pass model paths as environment variables
+      - TTS_MODEL_PATH=/app/models/tts_model.onnx
+      - VOCODER_MODEL_PATH=/app/models/vocoder_model.onnx
+      - SPEAKER_ENCODER_MODEL_PATH=/app/models/speaker_encoder.onnx
+    # No exposed ports, as it's called internally by Rust API
+    networks:
+      - synthecho_network
+
+  # Rust API Service
+  rust_api:
+    build:
+      context: .
+      dockerfile: backend/rust_api/Dockerfile
+    container_name: synth_echo_rust_api
+    ports:
+      - "8080:8080"
+    environment:
+      # CQC-INTEGRATION-001 Fix: Removed placeholder comment.
+      # Rust API is expected to connect to C++ core for actual inference.
+      - RUST_LOG=actix_web=info,synth_echo_api=info
+    depends_on:
+      - cpp_core_cpu # Rust API depends on C++ core for actual inference
+    networks:
+      - synthecho_network
+
+  # Python Training Pipeline
+  python_training:
+    build:
+      context: .
+      dockerfile: backend/python_training/Dockerfile
+    container_name: synth_echo_python_training
+    volumes:
+      # Persistent volumes for training data, checkpoints, and logs
+      - ./backend/python_training/data:/app/data
+      - ./backend/python_training/training_jobs.db:/app/training_jobs.db
+      - ./backend/python_training/checkpoints:/app/checkpoints
+      - ./backend/python_training/training_logs:/app/training_logs
+      - ./backend/python_training/exported_models:/app/exported_models
+    environment:
+      # STORY-1007: Pass DB and directory paths as environment variables
+      - SYNTHECHO_DB_PATH=/app/training_jobs.db
+      - SYNTHECHO_CHECKPOINTS_DIR=/app/checkpoints
+      - SYNTHECHO_LOGS_DIR=/app/training_logs
+      - SYNTHECHO_EXPORTED_MODELS_DIR=/app/exported_models
+    # No exposed ports, as it's typically run as a background job or managed via API
+    networks:
+      - synthecho_network
+
+  # React Web User Interface
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: synth_echo_frontend
+    ports:
+      - "3000:80" # Map host port 3000 to container port 80 (Nginx)
+    environment:
+      # STORY-1007: Pass API_BASE_URL to frontend via Vite's env vars
+      - VITE_API_BASE_URL=http://localhost:8080/api # Frontend talks to Nginx proxy
+      - VITE_WS_BASE_URL=ws://localhost:8080/synthesize/stream # Frontend talks to Nginx proxy for WS
+    depends_on:
+      - rust_api # Frontend depends on Rust API
+    networks:
+      - synthecho_network
+
+networks:
+  synthecho_network:
+    driver: bridge

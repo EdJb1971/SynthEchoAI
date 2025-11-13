@@ -1,0 +1,48 @@
+# Gitignore for SynthEchoAI
+
+# C++
+/backend/cpp_core/build/
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+/backend/cpp_core/models/*.onnx
+/backend/cpp_core/models/*.pt
+/backend/cpp_core/models/*.pth
+/backend/cpp_core/models/*.safetensors
+
+# Rust
+/backend/rust_api/target/
+Cargo.lock
+
+# Python
+/backend/python_training/.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+*.onnx
+*.pt
+*.pth
+*.safetensors
+# STORY-902: Training artifacts
+/backend/python_training/training_jobs.db
+/backend/python_training/checkpoints/
+/backend/python_training/training_logs/
+
+# Node.js / Frontend
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+.env
+.env.local
+.env.*.local
+/frontend/.env
+
+# General
+.DS_Store
+.vscode/
+*.log
+*.swp

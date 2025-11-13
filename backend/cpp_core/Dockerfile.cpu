@@ -1,0 +1,78 @@
+ARG UBUNTU_VERSION=22.04
+ARG ONNXRUNTIME_VERSION=1.16.3
+ARG LIBTORCH_VERSION=2.1.0
+
+# Stage 1: Builder
+FROM ubuntu:${UBUNTU_VERSION} AS builder
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    cmake \
+    wget \
+    unzip \
+    libsamplerate-dev \
+    libsndfile-dev \
+    espeak-ng-dev \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Download and install ONNX Runtime (CPU)
+WORKDIR /opt
+RUN wget -q https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/onnxruntime-linux-x64-${ONNXRUNTIME_VERSION}.tgz \
+    && tar -xzf onnxruntime-linux-x64-${ONNXRUNTIME_VERSION}.tgz \
+    && rm onnxruntime-linux-x64-${ONNXRUNTIME_VERSION}.tgz
+ENV ONNXRUNTIME_DIR=/opt/onnxruntime-linux-x64-${ONNXRUNTIME_VERSION}
+
+# Download and install LibTorch (CPU)
+RUN wget -q https://download.pytorch.org/libtorch/cpu/libtorch-cxx11-abi-shared-with-deps-${LIBTORCH_VERSION}%2Bcpu.zip -O libtorch.zip \
+    && unzip -q libtorch.zip \
+    && rm libtorch.zip
+ENV TORCH_DIR=/opt/libtorch
+
+# Copy project source code
+# SEC-DOCKER-001 Fix: Explicitly copy only necessary files
+COPY backend/cpp_core/src /app/backend/cpp_core/src
+COPY backend/cpp_core/CMakeLists.txt /app/backend/cpp_core/CMakeLists.txt
+WORKDIR /app/backend/cpp_core
+
+# Configure and build
+RUN mkdir build \
+    && cd build \
+    && cmake .. -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build .
+
+# Stage 2: Runtime
+FROM ubuntu:${UBUNTU_VERSION} AS runtime
+
+# Install runtime dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libstdc++6 \
+    libgcc-s1 \
+    libsamplerate0 \
+    libsndfile1 \
+    libespeak-ng1 \
+    && rm -rf /var/lib/apt/lists/*
+# CQC-DOCKER-001 Fix: Removed uncertain dependency comment
+
+# Copy built executable and necessary shared libraries
+COPY --from=builder /app/backend/cpp_core/build/synth_echo_core /usr/local/bin/
+COPY --from=builder /opt/onnxruntime-linux-x64-${ONNXRUNTIME_VERSION}/lib/libonnxruntime.so* /usr/local/lib/
+COPY --from=builder /opt/libtorch/lib/libtorch_cpu.so* /usr/local/lib/
+COPY --from=builder /opt/libtorch/lib/libc10.so* /usr/local/lib/
+COPY --from=builder /opt/libtorch/lib/libkineto.so* /usr/local/lib/ # May or may not be needed
+
+# Copy models (assuming they are in the 'models' directory relative to the C++ core)
+COPY backend/cpp_core/models/ /app/models/
+
+# Set library path
+ENV LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
+
+WORKDIR /app
+
+# STORY-1007: Define environment variables for model paths
+ENV TTS_MODEL_PATH=/app/models/tts_model.onnx
+ENV VOCODER_MODEL_PATH=/app/models/vocoder_model.onnx
+ENV SPEAKER_ENCODER_MODEL_PATH=/app/models/speaker_encoder.onnx
+
+ENTRYPOINT ["/usr/local/bin/synth_echo_core"]
